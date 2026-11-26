@@ -1,186 +1,150 @@
-# Hindi Math Reasoning with Qwen3-4B (4-bit NF4 weights, BF16 compute, GPU-only)
+# Multilingual LLM Reasoning Compression (Gemma-4-E2B-it)
 
-Inference-time reasoning experiments on Sarvam AI's Hindi GSM8K dataset.
+Clean, self-contained codebase for evaluating and compressing Hindi (`hi`) and English (`en`) Chain-of-Thought reasoning on `google/gemma-4-E2B-it` (`sarvamai/gsm8k-indic`) using 4-bit NF4 QLoRA on a single 16 GB GPU (RTX 5060 Ti).
 
-## Experimental setup
+---
 
-- Model: `Qwen/Qwen3-4B`
-- Weight format: 4-bit NF4 using bitsandbytes, with double quantization.
-- Compute dtype: BF16 (`torch.bfloat16`) for 4-bit linear-layer matrix operations and non-quantized model modules. This is NOT full-BF16 weight storage.
-- Device: CUDA GPU only; CPU fallback and automatic CPU/disk offload are disabled.
-- Target hardware: 6-GB-class RTX 3050 or better with native BF16 support and at least 4 GiB free VRAM before loading. The 4-bit setup is intended to fit the current 6-GB GPU, but this is a tight memory budget: browser/display use, context cache and generated tokens consume additional VRAM. Start with one question and a 512–1024 token cap; reduce `--max-new-tokens` to 512 if CUDA reports out-of-memory.
-- Dataset: `sarvamai/gsm8k-indic`, config `hi`, split `test`.
-- Sample: 200 Hindi questions, random seed 42.
-- Fine-tuning: none.
+## What Changed in This Cleanup (17 Files -> 6 Clean Scripts)
 
-The runner verifies CUDA availability, native BF16 support, GPU memory, presence of bitsandbytes `Linear4bit` layers, BF16 compute dtype on quantized layers, and absence of CPU/disk offload. It stops rather than silently running on CPU, FP16, or full-precision weights.
+All one-off repair scripts (`fix_from_thinking_tail.py`, `fix_rl_results.py`, `fix_sft_res.py`, `inspect_and_report.py`, `repair_result_summary.py`) and duplicate trainer versions (`train_grpo_rl_hindi.py`, `v2`, `v3`) have been consolidated and their root causes fixed directly in the core pipeline:
 
-## Techniques
+| Clean File | Replaces | Key Root-Cause Fixes Included |
+| :--- | :--- | :--- |
+| **`common.py`** | Copy-pasted helpers across 10+ files, `prepare_dataset.py` | Single source of truth for digit normalization, unified `extract_answer()`, `sample_size <= 0` dataset fix, Gemma-4 `Linear4bit` leaf-module scanner, and safe summary aggregation. |
+| **`evaluate.py`** | `run_baseline_E11_E12.py`, `test_grpo_rl_hindi.py`, `run_experiments.py`, all `fix_*.py` | Handles **both** baseline and any `--lora-dir` adapter; Phase 2 always injects a strict numeric `\boxed{` cue with greedy decoding (`max_new_tokens=24`) so answers never truncate; shares Phase 1 between E11 & E12 on natural finishes (~2x faster). |
+| **`train_sft.py`** | `train_sft_compressed_hindi.py` | Cross-lingual equation distillation SFT matching the exact Question-Only E11/E12 prompt format; strictly excludes the 200-question test holdout (`SEED=42`). |
+| **`train_grpo.py`** | `train_grpo_rl_hindi.py`, `_v2.py`, `_sft_hindi_v3.py` | Single unified GRPO trainer supporting **both** SFT warm-start (`--sft-lora-dir`, default) and Pure RL from base (`--no-sft-warmstart`); dataclass-safe `GRPOConfig` (`warmup_steps`). |
+| **`report_compare.py`** | `generate_rl_vs_baseline_report.py`, `generate_report.py` | Pairwise matched-question CSV + interactive HTML dashboard with side-by-side thinking trace diff viewer. |
+| **`report_pareto.py`** | `generate_multi-model_compare.py`, `results.py` | Multi-model apples-to-apples CSV + interactive 4-panel Pareto HTML dashboard across any number of runs. |
 
-| ID | CLI key | Technique |
-|---|---|---|
-| E1 | `question_only` | Hindi question as the entire user prompt; Qwen thinking mode on |
-| E2 | `direct` | Explicit direct-answer instruction; thinking mode off |
-| E3 | `native` | Minimal Hindi instruction with native Qwen thinking |
-| E4 | `cot` | Explicit Chain-of-Thought |
-| E5 | `structured` | Structured mathematical reasoning |
-| E6 | `english_pivot` | Reason in English, answer in Hindi |
-| E7 | `plan_solve` | Plan first, then solve |
-| E8 | `self_consistency` | Five independent CoT candidates + majority voting |
-| E9 | `mspr` | Four different mathematical approaches + majority voting |
-| E10 | `mspr_verifier` | MSPR + a separate self-verifier call |
-| E11 | `answer_trigger` | Exact Hindi question prompt; continue to answer only if Qwen naturally emits `</think>` |
-| E12 | `answer_trigger_forced` | Separate control: if the 1,024-token thinking budget is exhausted, inject `</think>` and then request the answer |
+---
 
-### About natural and forced answer triggering
+## 1. Environment Setup (Windows PowerShell)
 
-Qwen3's message format uses `<think> ... </think>` for reasoning, followed by a blank-line boundary (`\n\n`) and the normal assistant answer. There is no separate official `<answer>` special token.
-
-E11 and E12 deliberately separate two behaviours:
-
-**E11 — Natural answer trigger (`answer_trigger`)**
-
-1. Send the Hindi question only and let Qwen generate its thinking.
-2. Stop when Qwen itself emits the `</think>` token.
-3. Continue the same assistant turn after the `\n\n` boundary to generate the final answer.
-4. If the thinking token budget is exhausted before `</think>` appears, do not inject a closing token and do not run the answer phase. Save the incomplete thinking and mark `answer_generation_status=skipped_thinking_truncated`.
-
-**E12 — Forced-closure control (`answer_trigger_forced`)**
-
-1. Use the same Hindi-only prompt and the same thinking budget.
-2. If Qwen naturally emits `</think>`, continue normally.
-3. If the thinking budget is exhausted first, inject `</think>` and then continue after `\n\n` to request the answer. Mark `answer_trigger_injected=true` and `thinking_stop_reason=max_new_tokens_forced_close`.
-
-This makes E11 a test of natural reasoning completion and E12 a separate forced-truncation control. Neither silently treats a forced closing marker as a natural model decision.
-
-The CSV records `thinking_stop_reason`, `answer_generation_status`, `answer_trigger_injected`, `thinking_timing_scope`, and the separate thinking/answer generation durations. For one-call thinking methods, the thinking and answer phases cannot always be timed separately; when the final answer is produced in the same call, the phase-specific fields are blank and `thinking_timing_scope=single_call_combined_phases_not_separable`. If the one-call generation stops before the answer and the entire call is thinking, its elapsed time is saved as the thinking-phase duration.
-
-## Install
-
-Install CUDA-enabled PyTorch first. For the user's Windows x86-64 + Python 3.13 + NVIDIA driver 617.14 setup, the official PyTorch CUDA 13.0 index provides a matching `torch 2.14.1` wheel. In PowerShell, run:
+Activate your virtual environment and verify packages + CUDA:
 
 ```powershell
-python -m pip uninstall -y torch torchvision torchaudio
-python -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
-python -m pip install -r requirements.txt
+& "C:\Users\admin\Documents\AgenticAI-project\.venv\Scripts\Activate.ps1"
+pip install -U torch transformers "trl>=0.15.0" peft bitsandbytes accelerate datasets pandas
+
+# Optional: Prevent VRAM fragmentation / Windows driver spillover on 16 GB GPUs
+$env:PYTORCH_CUDA_ALLOC_CONF = "expandable_segments:True"
+# Optional: Faster Hugging Face Hub access
+# $env:HF_TOKEN = "hf_your_token_here"
 ```
 
-Check the CUDA/BF16/bitsandbytes kernel before downloading the model:
+Verify GPU readiness:
 
 ```powershell
-python check_gpu.py
+python -c "import torch, trl, peft, pandas; print('CUDA:', torch.cuda.is_available(), '| GPU:', torch.cuda.get_device_name(0))"
 ```
 
-Only proceed when it reports `NF4/BF16 test: PASS`. The latest bitsandbytes PyPI wheel supports Windows x86-64, Python 3.13 and NVIDIA CUDA GPUs. The GPU is an RTX 3050 (Ampere, compute capability 8.6); check BF16 support after installation. You do not need the full CUDA Toolkit just to use the prebuilt PyTorch wheel.
+---
 
-Verify CUDA and BF16 before loading the model:
+## 2. Step-by-Step Execution Guide
+
+### Step 1: Run the Untuned Baseline Evaluation
+Runs **E11 (`answer_trigger`)**, **E12 (`answer_trigger_forced`)**, and **E3 (`native`)** on the held-out 200 paired Hindi/English questions (`SEED=42`):
 
 ```powershell
-python -c "import torch; print('torch:', torch.__version__); print('CUDA build:', torch.version.cuda); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'not found'); print('BF16:', torch.cuda.is_bf16_supported() if torch.cuda.is_available() else False); print('VRAM GiB:', round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 2) if torch.cuda.is_available() else 0)"
+python .\evaluate.py --max-questions 200 --output results/baseline_results.csv --summary results/baseline_summary.csv
 ```
+- Pass `--max-questions 50` for a quick run, or `--max-questions 0` to run all 1,319 questions.
+- Press `Ctrl+C` at any time; re-running the exact same command automatically resumes from the last completed row (or pass `--overwrite` to back up and start fresh).
 
-Expected: CUDA available `True`, BF16 `True`, and approximately 6 GiB VRAM.
+---
 
-## Step 1: Prepare the fixed 200-question Sarvam Hindi GSM8K sample
-
-```bash
-python prepare_dataset.py
-```
-
-Creates `data/gsm8k_hi_200.csv`. The complete Hindi question is stored in `question_hi`; Hindi and original reference solutions are retained. The source question IDs and the random seed are preserved.
-
-## Step 2: Check the GPU and run a smoke test
-
-First check the available CLI options:
-
-```bash
-python run_experiments.py --help
-```
-
-Then run only the question-only and staged-answer-trigger methods on one item:
-
-```bash
-python run_experiments.py --max-questions 1 --techniques question_only,answer_trigger,answer_trigger_forced
-```
-
-The runner prints the selected GPU, total/free VRAM, loaded 4-bit layer count and BF16 compute setting. It stops if CUDA or BF16 is unavailable, if the GPU has less than 5.5 GiB total memory, if free VRAM is below 4 GiB, or if any model module is offloaded to CPU/disk.
-
-Run a three-question smoke test for all techniques:
-
-```bash
-python run_experiments.py --max-questions 3
-```
-
-## Step 3: Run all 200 questions
-
-```bash
-python run_experiments.py
-```
-
-Optional parameters:
-
-```bash
-python run_experiments.py --gpu-id 0 --max-new-tokens 1024 --answer-max-new-tokens 512 --min-free-vram-gib 4.0
-```
-
-If GPU applications use memory, close them before starting. The minimum free-memory guard can be adjusted deliberately with `--min-free-vram-gib`, but do not lower it unless you have checked the available memory.
-
-## Resume an interrupted run
-
-The runner appends one CSV row after each completed question/technique pair. If the process is interrupted, restart with the same input, output path, model, technique list and generation settings, and add `--resume`:
+### Step 2: Train Compressed-Thinking SFT (Stage 1)
+Distills concise equation traces (~50–80 thinking tokens) on the 1,119 non-overlapping training questions (~20 minutes on RTX 5060 Ti):
 
 ```powershell
-python run_experiments.py --resume
+python .\train_sft.py --epochs 2 --learning-rate 1.5e-4
 ```
+Default output adapter: `C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-sft-compressed-lora`
 
-For example, to resume a run that used a subset of techniques:
+Evaluate the SFT adapter immediately:
 
 ```powershell
-python run_experiments.py --techniques question_only,answer_trigger,answer_trigger_forced --resume
+python .\evaluate.py `
+  --lora-dir "C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-sft-compressed-lora" `
+  --output results/sft_results.csv `
+  --summary results/sft_summary.csv `
+  --max-questions 50
 ```
 
-With `--resume`, successful rows (`run_status=ok`) already present in the output CSV are skipped. Failed/unknown rows are retried. Without `--resume`, an existing output CSV is deleted at startup, so use `--resume` when continuing a previous run.
+---
 
-Resume is at the **question + technique** level, not inside a generation. If the program stops while a technique is still running (for example, after 3 of 5 Self-Consistency candidates), that entire question/technique is run again. Previously completed question/technique rows remain saved. Keep the same model and generation settings when resuming, and do not rename or delete the result CSV.
+### Step 3: Train GRPO Reinforcement Learning (Stage 2)
 
-## Output files
+#### Option A — SFT-Warm-Started GRPO RL (Recommended)
+Automatically loads the SFT adapter from Step 2 (`is_trainable=True`) and polishes it with GRPO. Use `--target-think-tokens 220` with `--learning-rate 1e-5` to improve accuracy without over-compressing below ~125 tokens:
 
-- `results/qwen3_4b_nf4_bf16_gsm8k_hi_results_v2.csv`: one row per question per technique.
-- `results/qwen3_4b_nf4_bf16_summary_by_technique_v2.csv`: accuracy, timing, token and numeral-format summaries.
+```powershell
+python .\train_grpo.py `
+  --sft-lora-dir "C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-sft-compressed-lora" `
+  --output-dir "C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-sft-grpo-lora" `
+  --max-steps 120 `
+  --target-think-tokens 220 `
+  --learning-rate 1e-5
+```
 
-The v2 output path is intentional: it keeps the earlier forced-closure implementation and 512-token pilot rows separate from the corrected natural-trigger experiment. Do not use the old v1 CSV as the v2 resume file.
+#### Option B — Pure GRPO RL (From Untuned Base Model)
+Ignore any SFT adapter and train a fresh LoRA adapter directly on the base model:
 
-Important detailed CSV fields:
+```powershell
+python .\train_grpo.py `
+  --no-sft-warmstart `
+  --output-dir "C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-pure-grpo-lora" `
+  --max-steps 200 `
+  --target-think-tokens 240 `
+  --learning-rate 5e-5
+```
 
-- `question_hi`: the full original Hindi question.
-- `prompt_text`: exactly what was passed as user content. For `question_only` and `answer_trigger`, it is only the Hindi question text.
-- `raw_model_output`: full decoded generation, including Qwen markers where present.
-- `thinking_text`: extracted model-generated thinking content.
-- `final_response`: extracted final answer content.
-- `predicted_numeral_system`: `Hindu-Arabic`, `Devanagari`, `Mixed`, `Hindi-word-based`, `Other-text`, or `Unparsed`.
-- `extracted_answer_raw`: answer as generated, before numeral normalization.
-- `predicted_answer_normalized`: canonical form used for answer matching.
-- `model_dtype`, `weight_quantization`, `quantization_type`, `compute_dtype`, `bnb_double_quant`, `device`, `gpu_name`, `gpu_compute_capability`, `gpu_total_memory_gib`: record the actual execution configuration. The expected values are `4-bit`, `NF4`, and `bfloat16` compute.
-- `answer_trigger_text`, `answer_trigger_injected`, `thinking_stop_reason`: staged answer-trigger metadata.
-- `answer_generation_status`: whether the answer was generated in the same call, after a natural thinking close, after a forced close, or skipped because thinking was truncated.
-- `thinking_timing_scope`: explains whether timing is an isolated thinking phase, answer-only call, or a combined one-call generation whose phases cannot be separated.
-- `thinking_generation_time_seconds`, `answer_generation_time_seconds`: isolated phase durations for E11/E12. For one-call generations, phase timings are blank when they cannot be separated; an incomplete thinking-only call records its full duration as thinking time.
-- `technique_inference_time_seconds`: complete per-question duration for the technique, including all generation calls and aggregation. Model loading, dataset loading and CSV writes are excluded.
-- `total_technique_inference_time_seconds`: accumulated end-to-end technique time across the questions in the summary.
+---
 
-The numeral normalizer converts Devanagari digits (०१२३४५६७८९) to ASCII digits (0123456789) for correctness checking, while preserving the original answer and detected numeral system in separate columns.
+### Step 4: Evaluate Your Trained GRPO Model (or Any Checkpoint)
 
-## Reproducibility
+```powershell
+# Evaluate final GRPO adapter:
+python .\evaluate.py `
+  --lora-dir "C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-sft-grpo-lora" `
+  --output results/sft_grpo_results.csv `
+  --summary results/sft_grpo_summary.csv `
+  --max-questions 50
 
-- Dataset sample seed: 42
-- Inference seed: 2026
-- Model: `Qwen/Qwen3-4B`
-- Weight quantization: 4-bit NF4 with double quantization
-- Compute dtype: BF16
-- Thinking mode temperature / top-p / top-k: 0.6 / 0.95 / 20
-- Non-thinking mode temperature / top-p / top-k: 0.7 / 0.8 / 20
-- Thinking token limit: 1024
-- Staged final-answer token limit: 512
-- Answer-trigger comparison: E11 natural close vs E12 forced closure at the token limit
+# Evaluate an intermediate checkpoint (e.g., checkpoint-40 or checkpoint-80):
+python .\evaluate.py `
+  --lora-dir "C:\Users\admin\Documents\AgenticAI-project\local_models\gemma-4-E2B-it-sft-grpo-lora\checkpoint-40" `
+  --output results/sft_grpo_ckpt40_results.csv `
+  --summary results/sft_grpo_ckpt40_summary.csv `
+  --max-questions 50
+```
 
-See the official [Qwen3-4B model card](https://huggingface.co/Qwen/Qwen3-4B) and [Qwen3 thinking format documentation](https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/concepts.md).
+---
+
+### Step 5: Generate Interactive HTML & CSV Reports
+
+#### A. Pairwise Report (Baseline vs. One Trained Model + Trace Diff Viewer)
+```powershell
+python .\report_compare.py `
+  --baseline results/baseline_results.csv `
+  --eval results/sft_grpo_results.csv `
+  --base-label "Baseline" `
+  --eval-label "SFT + GRPO RL" `
+  --out-csv results/baseline_vs_sft_grpo.csv `
+  --out-html results/baseline_vs_sft_grpo.html
+```
+
+#### B. Multi-Model Pareto Report (All Models on Exact Matched Questions)
+```powershell
+python .\report_pareto.py `
+  --runs `
+    Baseline=results/baseline_results.csv `
+    Pure_GRPO=results/pure_grpo_results.csv `
+    SFT_Only=results/sft_results.csv `
+    SFT_GRPO=results/sft_grpo_results.csv `
+  --out-csv results/multi_model_comparison.csv `
+  --out-html results/multi_model_pareto_report.html
+```
+
+Open any generated `.html` file directly in your browser to explore interactive charts and side-by-side reasoning traces.
