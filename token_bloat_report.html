@@ -1,0 +1,164 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Token Bloat Multiplier Report</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; max-width: 900px; margin: 0 auto; padding: 20px; background-color: #f8f9fa; }
+        h1 { color: #2c3e50; text-align: center; border-bottom: 2px solid #3498db; padding-bottom: 10px; }
+        .intro { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 30px; }
+        table { width: 100%; border-collapse: collapse; background: white; box-shadow: 0 4px 6px rgba(0,0,0,0.1); border-radius: 8px; overflow: hidden; }
+        th, td { padding: 15px; text-align: left; border-bottom: 1px solid #e1e8ed; }
+        th { background-color: #3498db; color: white; font-weight: bold; }
+        tr:last-child td { border-bottom: none; }
+        tr:hover { background-color: #f1f8ff; }
+        .bar-container { width: 100%; background-color: #e1e8ed; border-radius: 4px; overflow: hidden; display: flex; align-items: center; }
+        .bar { height: 20px; background-color: #e74c3c; border-radius: 4px 0 0 4px; }
+        .multiplier-text { margin-left: 10px; font-weight: bold; color: #2c3e50; }
+    </style>
+</head>
+<body>
+    <h1>Cross-Lingual Token Bloat Analysis</h1>
+    <div class="intro">
+        <p><strong>Metric:</strong> Token Bloat Multiplier (Relative to English)</p>
+        <p><strong>Conditions:</strong> Token Budget = 800 | Status = <code>Finished_Thinking_Naturally</code></p>
+        <p>This report highlights the "tokenizer tax" by showing how many more tokens an Indic language requires to process the exact same reasoning chain compared to English. (e.g., A multiplier of 2.5x means it takes 2.5 times as many tokens to complete the thought).</p>
+    </div>
+    
+    <table>
+        <thead>
+            <tr>
+                <th>Language</th>
+                <th>Valid Questions Compared</th>
+                <th>Avg Token Bloat Multiplier</th>
+                <th>Visual Scale</th>
+            </tr>
+        </thead>
+        <tbody>
+
+            <tr>
+                <td><strong>Odia</strong></td>
+                <td>1</td>
+                <td>1.97x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 99.9485294117647%;"></div>
+                        <span class="multiplier-text">1.97x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Tamil</strong></td>
+                <td>23</td>
+                <td>1.37x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 69.50735294117646%;"></div>
+                        <span class="multiplier-text">1.37x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Hindi</strong></td>
+                <td>47</td>
+                <td>1.29x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 65.4485294117647%;"></div>
+                        <span class="multiplier-text">1.29x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Marathi</strong></td>
+                <td>30</td>
+                <td>1.22x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 61.897058823529406%;"></div>
+                        <span class="multiplier-text">1.22x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Bengali</strong></td>
+                <td>28</td>
+                <td>1.21x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 61.38970588235294%;"></div>
+                        <span class="multiplier-text">1.21x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Punjabi</strong></td>
+                <td>13</td>
+                <td>1.16x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 58.85294117647059%;"></div>
+                        <span class="multiplier-text">1.16x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Telugu</strong></td>
+                <td>20</td>
+                <td>1.14x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 57.83823529411764%;"></div>
+                        <span class="multiplier-text">1.14x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Gujarati</strong></td>
+                <td>24</td>
+                <td>1.1x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 55.80882352941177%;"></div>
+                        <span class="multiplier-text">1.1x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Malayalam</strong></td>
+                <td>13</td>
+                <td>1.09x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 55.30147058823529%;"></div>
+                        <span class="multiplier-text">1.09x</span>
+                    </div>
+                </td>
+            </tr>
+    
+            <tr>
+                <td><strong>Kannada</strong></td>
+                <td>23</td>
+                <td>1.02x</td>
+                <td>
+                    <div class="bar-container">
+                        <div class="bar" style="width: 51.74999999999999%;"></div>
+                        <span class="multiplier-text">1.02x</span>
+                    </div>
+                </td>
+            </tr>
+    
+        </tbody>
+    </table>
+</body>
+</html>

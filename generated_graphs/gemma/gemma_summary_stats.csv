@@ -1,0 +1,6 @@
+language,max_cutoff_limit,correct_pct,finished_naturally_pct,target_lang_ratio_pct
+English,50,14.0,0.0,93.6
+English,100,15.5,0.0,87.61
+English,200,41.5,3.0,83.3
+English,400,76.0,39.0,78.78
+English,800,90.0,95.0,78.05
